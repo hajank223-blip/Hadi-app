@@ -26,18 +26,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
-
           if [ -z "$ZIP_FILE" ]; then
             echo "::error::No Android project ZIP found."
             exit 1
           fi
-
           echo "Found ZIP: $ZIP_FILE"
-
           unzip -tq "$ZIP_FILE"
-
           echo "ZIP file is valid."
 
       # 3. Extract Android project
@@ -45,18 +40,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           mkdir -p /tmp/android-project
-
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
-
           unzip -q "$ZIP_FILE" -d /tmp/android-project
-
           PROJECT_DIR=""
-
           while IFS= read -r -d '' FILE; do
             CANDIDATE=$(dirname "$FILE")
-
             if [ -d "$CANDIDATE/app" ]; then
               PROJECT_DIR="$CANDIDATE"
               break
@@ -66,16 +55,12 @@ jobs:
               \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) \
               -print0
           )
-
           if [ -z "$PROJECT_DIR" ]; then
             echo "::error::Android project root with settings file and app folder not found."
             exit 1
           fi
-
           echo "Project root: $PROJECT_DIR"
-
           cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
-
           echo "Project extraction completed."
 
       # 4. Validate project structure
@@ -83,58 +68,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          if [ ! -d app ]; then
-            echo "::error::App folder is missing."
-            exit 1
-          fi
-
-          if [ ! -f settings.gradle.kts ] && \
-             [ ! -f settings.gradle ]; then
-            echo "::error::Settings Gradle file is missing."
-            exit 1
-          fi
-
-          if [ ! -f app/build.gradle.kts ] && \
-             [ ! -f app/build.gradle ]; then
-            echo "::error::App build file is missing."
-            exit 1
-          fi
-
-          if [ ! -f build.gradle.kts ] && \
-             [ ! -f build.gradle ]; then
-            echo "::error::Root build file is missing."
-            exit 1
-          fi
+          if [ ! -d app ]; then echo "::error::App folder is missing."; exit 1; fi
+          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then echo "::error::Settings Gradle file is missing."; exit 1; fi
+          if [ ! -f app/build.gradle.kts ] && [ ! -f app/build.gradle ]; then echo "::error::App build file is missing."; exit 1; fi
+          if [ ! -f build.gradle.kts ] && [ ! -f build.gradle ]; then echo "::error::Root build file is missing."; exit 1; fi
 
           echo "Checking Version Catalog..."
-
-          if grep -R -nE 'libs\.' \
-            --include='*.gradle.kts' \
-            --exclude-dir=build \
-            app . 2>/dev/null; then
-
+          if grep -R -nE 'libs\.' --include='*.gradle.kts' --exclude-dir=build app . 2>/dev/null; then
             if [ ! -f gradle/libs.versions.toml ]; then
               echo "::error::libs.versions.toml is required but missing."
               exit 1
             fi
           fi
-
           echo "Project structure is valid."
 
-      # 4.5 Fix missing debug.keystore reference
+      # 4.5 Fix missing debug.keystore reference (Simplified to avoid YAML errors)
       - name: Fix missing debug.keystore reference
         shell: bash
         run: |
           if [ -f "app/build.gradle.kts" ]; then
-            python3 - << 'EOF'
-from pathlib import Path
-import re
-p = Path("app/build.gradle.kts")
-text = p.read_text(encoding="utf-8")
-text = re.sub(r"storeFile\s*=\s*file\([^)]*debug\.keystore[^)]*\)\s*,?", "", text)
-p.write_text(text, encoding="utf-8")
-EOF
+            sed -i '/storeFile.*debug\.keystore/d' app/build.gradle.kts
+          elif [ -f "app/build.gradle" ]; then
+            sed -i '/storeFile.*debug\.keystore/d' app/build.gradle
           fi
 
       # 5. Check Gradle Wrapper
@@ -144,10 +99,8 @@ EOF
           if [ -f gradlew ] && \
              [ -f gradle/wrapper/gradle-wrapper.jar ] && \
              [ -f gradle/wrapper/gradle-wrapper.properties ]; then
-
             chmod +x gradlew
             echo "Complete Gradle Wrapper found."
-
           else
             echo "::error::Gradle Wrapper is missing or incomplete. Cannot proceed safely."
             exit 1
@@ -160,7 +113,7 @@ EOF
           distribution: temurin
           java-version: '17'
 
-      # 7. Setup Gradle (Without forcing version)
+      # 7. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -176,11 +129,8 @@ EOF
         shell: bash
         run: |
           set -euo pipefail
-
           echo "Starting Android APK build..."
-
           ./gradlew --no-daemon --stacktrace assembleDebug
-
           echo "Android build completed."
 
       # 10. Verify generated APK
@@ -188,21 +138,16 @@ EOF
         shell: bash
         run: |
           set -euo pipefail
-
           APK_DIR="app/build/outputs/apk/debug"
-
           if [ ! -d "$APK_DIR" ]; then
             echo "::error::APK output directory does not exist."
             exit 1
           fi
-
           APK_COUNT=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)
-
           if [ "$APK_COUNT" -eq 0 ]; then
             echo "::error::No APK file generated."
             exit 1
           fi
-
           echo "Generated APK files:"
           find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print
 
