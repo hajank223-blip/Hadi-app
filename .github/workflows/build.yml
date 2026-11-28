@@ -122,19 +122,19 @@ jobs:
 
           echo "Project structure is valid."
 
-      # 4.5 Fix missing debug.keystore reference (Added for safety)
+      # 4.5 Fix missing debug.keystore reference
       - name: Fix missing debug.keystore reference
         shell: bash
         run: |
           if [ -f "app/build.gradle.kts" ]; then
-            python3 -c '
+            python3 - << 'EOF'
 from pathlib import Path
 import re
 p = Path("app/build.gradle.kts")
 text = p.read_text(encoding="utf-8")
 text = re.sub(r"storeFile\s*=\s*file\([^)]*debug\.keystore[^)]*\)\s*,?", "", text)
 p.write_text(text, encoding="utf-8")
-'
+EOF
           fi
 
       # 5. Check Gradle Wrapper
@@ -160,10 +160,9 @@ p.write_text(text, encoding="utf-8")
           distribution: temurin
           java-version: '17'
 
-      # 7. Setup Gradle (For Caching and setup, without forcing a version)
+      # 7. Setup Gradle (Without forcing version)
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        # Yahan gradle-version hata diya gaya hai taake project ka apna wrapper chale
 
       # 8. Verify Java and Gradle
       - name: Check Build Environment
@@ -180,7 +179,6 @@ p.write_text(text, encoding="utf-8")
 
           echo "Starting Android APK build..."
 
-          # 'gradle' ki jagah './gradlew' use kiya gaya hai
           ./gradlew --no-daemon --stacktrace assembleDebug
 
           echo "Android build completed."
