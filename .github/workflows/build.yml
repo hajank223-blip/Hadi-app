@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           echo "Starting Android APK build..."
           # Configuration Cache کو غیر فعال کیا گیا ہے اور تفصیلی لاگز شامل کیے گئے ہیں
-          ./gradlew --no-daemon --no-configuration-cache --stacktrace --info assembleDebug
+          ./gradlew --no-daemon --no-configuration-cache --stacktrace --info assembleDebug -Dorg.gradle.jvmargs=-Xmx2048m
           echo "Build completed successfully."
 
       - name: Upload Debug APK
