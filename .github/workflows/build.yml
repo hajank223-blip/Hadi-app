@@ -1,4 +1,3 @@
-
 name: Android Debug APK Build
 
 on:
@@ -123,6 +122,21 @@ jobs:
 
           echo "Project structure is valid."
 
+      # 4.5 Fix missing debug.keystore reference (Added for safety)
+      - name: Fix missing debug.keystore reference
+        shell: bash
+        run: |
+          if [ -f "app/build.gradle.kts" ]; then
+            python3 -c '
+from pathlib import Path
+import re
+p = Path("app/build.gradle.kts")
+text = p.read_text(encoding="utf-8")
+text = re.sub(r"storeFile\s*=\s*file\([^)]*debug\.keystore[^)]*\)\s*,?", "", text)
+p.write_text(text, encoding="utf-8")
+'
+          fi
+
       # 5. Check Gradle Wrapper
       - name: Check Gradle Wrapper
         shell: bash
@@ -135,8 +149,8 @@ jobs:
             echo "Complete Gradle Wrapper found."
 
           else
-            echo "::warning::Gradle Wrapper is missing or incomplete."
-            echo "The installed Gradle version will be used."
+            echo "::error::Gradle Wrapper is missing or incomplete. Cannot proceed safely."
+            exit 1
           fi
 
       # 6. Install Java
@@ -146,18 +160,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 7. Install compatible Gradle
-      - name: Set up Gradle 9.3.1
+      # 7. Setup Gradle (For Caching and setup, without forcing a version)
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
+        # Yahan gradle-version hata diya gaya hai taake project ka apna wrapper chale
 
       # 8. Verify Java and Gradle
       - name: Check Build Environment
         shell: bash
         run: |
           java -version
-          gradle --version
+          ./gradlew --version
 
       # 9. Build Android Debug APK
       - name: Build Debug APK
@@ -167,7 +180,8 @@ jobs:
 
           echo "Starting Android APK build..."
 
-          gradle --no-daemon --stacktrace assembleDebug
+          # 'gradle' ki jagah './gradlew' use kiya gaya hai
+          ./gradlew --no-daemon --stacktrace assembleDebug
 
           echo "Android build completed."
 
