@@ -1,58 +1,204 @@
-name: Android Build
+
+name: Android Debug APK Build
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+
+      # 1. Download repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract Android project ZIP
+      # 2. Find and check ZIP
+      - name: Find Android Project ZIP
+        id: findzip
+        shell: bash
         run: |
-          mkdir -p /tmp/android-project
-          unzip -q Masala-khata--main.zip -d /tmp/android-project
-          PROJECT_DIR=$(find /tmp/android-project -name settings.gradle.kts -printf '%h\n' | head -n 1)
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Android project not found in ZIP"
+          set -euo pipefail
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "::error::No Android project ZIP found."
             exit 1
           fi
-          cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
 
-      - name: Fix missing debug.keystore reference if present
+          echo "Found ZIP: $ZIP_FILE"
+
+          unzip -tq "$ZIP_FILE"
+
+          echo "ZIP file is valid."
+
+      # 3. Extract Android project
+      - name: Extract Android Project
+        shell: bash
         run: |
-          if [ -f "app/build.gradle.kts" ]; then
-            python3 -c '
-from pathlib import Path
-import re
-p = Path("app/build.gradle.kts")
-text = p.read_text(encoding="utf-8")
-text = re.sub(r"storeFile\s*=\s*file\([^)]*debug\.keystore[^)]*\)\s*,?", "", text)
-p.write_text(text, encoding="utf-8")
-'
+          set -euo pipefail
+
+          mkdir -p /tmp/android-project
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
+
+          unzip -q "$ZIP_FILE" -d /tmp/android-project
+
+          PROJECT_DIR=""
+
+          while IFS= read -r -d '' FILE; do
+            CANDIDATE=$(dirname "$FILE")
+
+            if [ -d "$CANDIDATE/app" ]; then
+              PROJECT_DIR="$CANDIDATE"
+              break
+            fi
+          done < <(
+            find /tmp/android-project -type f \
+              \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) \
+              -print0
+          )
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error::Android project root with settings file and app folder not found."
+            exit 1
           fi
 
-      - name: Set up JDK
+          echo "Project root: $PROJECT_DIR"
+
+          cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
+
+          echo "Project extraction completed."
+
+      # 4. Validate project structure
+      - name: Validate Project Structure
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -d app ]; then
+            echo "::error::App folder is missing."
+            exit 1
+          fi
+
+          if [ ! -f settings.gradle.kts ] && \
+             [ ! -f settings.gradle ]; then
+            echo "::error::Settings Gradle file is missing."
+            exit 1
+          fi
+
+          if [ ! -f app/build.gradle.kts ] && \
+             [ ! -f app/build.gradle ]; then
+            echo "::error::App build file is missing."
+            exit 1
+          fi
+
+          if [ ! -f build.gradle.kts ] && \
+             [ ! -f build.gradle ]; then
+            echo "::error::Root build file is missing."
+            exit 1
+          fi
+
+          echo "Checking Version Catalog..."
+
+          if grep -R -nE 'libs\.' \
+            --include='*.gradle.kts' \
+            --exclude-dir=build \
+            app . 2>/dev/null; then
+
+            if [ ! -f gradle/libs.versions.toml ]; then
+              echo "::error::libs.versions.toml is required but missing."
+              exit 1
+            fi
+          fi
+
+          echo "Project structure is valid."
+
+      # 5. Check Gradle Wrapper
+      - name: Check Gradle Wrapper
+        shell: bash
+        run: |
+          if [ -f gradlew ] && \
+             [ -f gradle/wrapper/gradle-wrapper.jar ] && \
+             [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+
+            chmod +x gradlew
+            echo "Complete Gradle Wrapper found."
+
+          else
+            echo "::warning::Gradle Wrapper is missing or incomplete."
+            echo "The installed Gradle version will be used."
+          fi
+
+      # 6. Install Java
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
           distribution: temurin
+          java-version: '17'
 
-      - name: Set up Gradle
+      # 7. Install compatible Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Build APK
-        run: gradle assembleDebug
+      # 8. Verify Java and Gradle
+      - name: Check Build Environment
+        shell: bash
+        run: |
+          java -version
+          gradle --version
 
-      - name: Upload APK
+      # 9. Build Android Debug APK
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Starting Android APK build..."
+
+          gradle --no-daemon --stacktrace assembleDebug
+
+          echo "Android build completed."
+
+      # 10. Verify generated APK
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_DIR="app/build/outputs/apk/debug"
+
+          if [ ! -d "$APK_DIR" ]; then
+            echo "::error::APK output directory does not exist."
+            exit 1
+          fi
+
+          APK_COUNT=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)
+
+          if [ "$APK_COUNT" -eq 0 ]; then
+            echo "::error::No APK file generated."
+            exit 1
+          fi
+
+          echo "Generated APK files:"
+          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print
+
+      # 11. Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
+          name: Hadi-App-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
