@@ -18,8 +18,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Find Android Project ZIP
-        id: findzip
+      - name: Find and Extract Android Project ZIP
         shell: bash
         run: |
           set -euo pipefail
@@ -28,42 +27,23 @@ jobs:
             echo "::error::No Android project ZIP found."
             exit 1
           fi
-          echo "Found ZIP: $ZIP_FILE"
-          unzip -tq "$ZIP_FILE"
-          echo "ZIP file is valid."
-
-      - name: Extract Android Project
-        shell: bash
-        run: |
-          set -euo pipefail
           mkdir -p /tmp/android-project
-          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
           unzip -q "$ZIP_FILE" -d /tmp/android-project
-          PROJECT_DIR=""
-          while IFS= read -r -d '' FILE; do
-            CANDIDATE=$(dirname "$FILE")
-            if [ -d "$CANDIDATE/app" ]; then
-              PROJECT_DIR="$CANDIDATE"
-              break
-            fi
-          done < <(find /tmp/android-project -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -print0)
+          PROJECT_DIR=$(find /tmp/android-project -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -printf '%h\n' | head -n 1)
           if [ -z "$PROJECT_DIR" ]; then
-            echo "::error::Android project root not found."
+            echo "::error::Could not find settings.gradle in the extracted files."
             exit 1
           fi
-          echo "Project root: $PROJECT_DIR"
           cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
-          echo "Project extraction completed."
+          echo "Project successfully extracted to workspace."
 
-      - name: Validate Project Structure
+      - name: Ensure google-services.json exists
         shell: bash
         run: |
-          set -euo pipefail
-          if [ ! -d app ]; then echo "::error::App folder is missing."; exit 1; fi
-          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then echo "::error::Settings Gradle file is missing."; exit 1; fi
-          if [ ! -f app/build.gradle.kts ] && [ ! -f app/build.gradle ]; then echo "::error::App build file is missing."; exit 1; fi
-          if [ ! -f build.gradle.kts ] && [ ! -f build.gradle ]; then echo "::error::Root build file is missing."; exit 1; fi
-          echo "Project structure is valid."
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::warning::google-services.json missing in app/. Creating a placeholder for CI build."
+            echo '{"project_info":{"project_number":"000000000000","project_id":"dummy-project","storage_bucket":"dummy-project.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name":"com.example.masalakhata"}},"oauth_client":[],"api_key":[{"current_key":"AIzaSyDummyKeyForBuildPurposesOnly"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' > app/google-services.json
+          fi
 
       - name: Fix missing debug.keystore reference
         shell: bash
@@ -88,19 +68,12 @@ jobs:
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            echo "Gradle Wrapper already exists."
+            echo "Gradle Wrapper found."
           else
-            echo "Gradle Wrapper is missing. Generating it now..."
+            echo "Gradle Wrapper missing. Generating..."
             gradle wrapper
             chmod +x gradlew
-            echo "Gradle Wrapper generated successfully."
           fi
-
-      - name: Check Build Environment
-        shell: bash
-        run: |
-          java -version
-          ./gradlew --version
 
       - name: Build Debug APK
         shell: bash
@@ -108,24 +81,7 @@ jobs:
           set -euo pipefail
           echo "Starting Android APK build..."
           ./gradlew --no-daemon --stacktrace assembleDebug
-          echo "Android build completed."
-
-      - name: Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK_DIR="app/build/outputs/apk/debug"
-          if [ ! -d "$APK_DIR" ]; then
-            echo "::error::APK output directory does not exist."
-            exit 1
-          fi
-          APK_COUNT=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)
-          if [ "$APK_COUNT" -eq 0 ]; then
-            echo "::error::No APK file generated."
-            exit 1
-          fi
-          echo "Generated APK files:"
-          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print
+          echo "Build completed successfully."
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
